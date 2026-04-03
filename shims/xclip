@@ -1,0 +1,65 @@
+#!/bin/bash
+# clip-forward shim for xclip
+# Intercepts clipboard image reads and fetches from the clip-forward daemon.
+# Falls through to real xclip for everything else.
+set -euo pipefail
+
+CLIP_FORWARD_SOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/clip-forward.sock"
+ORIG_ARGS=("$@")
+
+# Find real xclip by removing this shim's directory from PATH
+_SHIM_DIR="$(cd "$(dirname "$0")" && pwd)"
+_CLEAN_PATH="${PATH//$_SHIM_DIR:}"
+_CLEAN_PATH="${_CLEAN_PATH//:$_SHIM_DIR}"
+_CLEAN_PATH="${_CLEAN_PATH/#$_SHIM_DIR/}"
+REAL_XCLIP="$(PATH="$_CLEAN_PATH" command -v xclip 2>/dev/null || true)"
+
+fallback() {
+    if [[ -n "$REAL_XCLIP" ]]; then
+        exec "$REAL_XCLIP" "${ORIG_ARGS[@]}"
+    fi
+    exit 1
+}
+
+# Parse xclip args
+_output=false
+_selection=""
+_target=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o|-out) _output=true; shift ;;
+        -selection|-sel)
+            if [[ $# -lt 2 ]]; then fallback; fi
+            _selection="$2"; shift 2 ;;
+        -t|-target)
+            if [[ $# -lt 2 ]]; then fallback; fi
+            _target="$2"; shift 2 ;;
+        *) fallback ;;
+    esac
+done
+
+# Only intercept: output mode + clipboard selection
+if ! $_output; then fallback; fi
+if [[ "$_selection" != "clipboard" ]]; then fallback; fi
+
+# Need a target to intercept
+if [[ -z "$_target" ]]; then fallback; fi
+
+# Check socket exists
+if [[ ! -S "$CLIP_FORWARD_SOCK" ]]; then fallback; fi
+
+if [[ "$_target" == "TARGETS" ]]; then
+    # Fetch available targets from daemon, format as xclip TARGETS output
+    response=$(curl -sf --unix-socket "$CLIP_FORWARD_SOCK" --max-time 2 "http://localhost/clipboard/targets" 2>/dev/null) || fallback
+    # Parse JSON targets array and output one per line (matching xclip format)
+    # Also prepend TARGETS and TIMESTAMP like real xclip does
+    echo "TARGETS"
+    echo "TIMESTAMP"
+    echo "$response" | python3 -c "import sys,json; [print(t) for t in json.load(sys.stdin).get('targets',[])]" 2>/dev/null || fallback
+elif [[ "$_target" == image/* ]]; then
+    # Fetch image data from daemon
+    curl -sf --unix-socket "$CLIP_FORWARD_SOCK" --max-time 30 --output - "http://localhost/clipboard?target=$_target" 2>/dev/null || fallback
+else
+    fallback
+fi
