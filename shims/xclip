@@ -52,11 +52,11 @@ if [[ ! -S "$CLIP_FORWARD_SOCK" ]]; then fallback; fi
 if [[ "$_target" == "TARGETS" ]]; then
     # Fetch available targets from daemon, format as xclip TARGETS output
     response=$(curl -sf --unix-socket "$CLIP_FORWARD_SOCK" --max-time 2 "http://localhost/clipboard/targets" 2>/dev/null) || fallback
-    # Parse JSON targets array and output one per line (matching xclip format)
-    # Also prepend TARGETS and TIMESTAMP like real xclip does
+    # Parse JSON targets, buffer before writing to avoid partial stdout on failure
+    targets=$(echo "$response" | python3 -c "import sys,json; [print(t) for t in json.load(sys.stdin).get('targets',[])]" 2>/dev/null) || fallback
     echo "TARGETS"
     echo "TIMESTAMP"
-    echo "$response" | python3 -c "import sys,json; [print(t) for t in json.load(sys.stdin).get('targets',[])]" 2>/dev/null || fallback
+    echo "$targets"
 elif [[ "$_target" == image/* ]]; then
     # Fetch image data from daemon
     curl -sf --unix-socket "$CLIP_FORWARD_SOCK" --max-time 30 --output - "http://localhost/clipboard?target=$_target" 2>/dev/null || fallback
