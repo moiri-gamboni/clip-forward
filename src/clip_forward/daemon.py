@@ -124,7 +124,10 @@ def run_daemon(backend: ClipboardBackend, socket_path: str | None = None, verbos
     atexit.register(server.server_close)
 
     def handle_signal(signum, frame):
-        server.shutdown()
+        # Not server.shutdown(): it blocks until serve_forever() returns, and serve_forever()
+        # is the frame this handler interrupted, so the process would never exit (systemd then
+        # waits out its 90 s stop timeout at every logout and shutdown). SystemExit unwinds
+        # serve_forever(); the atexit hook closes the server and removes the socket.
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, handle_signal)

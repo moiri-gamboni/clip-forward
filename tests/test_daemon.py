@@ -129,3 +129,29 @@ class TestUnknownEndpoint:
         resp = conn.getresponse()
         assert resp.status == 404
         conn.close()
+
+
+class TestStopSignal:
+    def test_serve_exits_promptly_on_sigterm(self, tmp_path):
+        """The daemon must exit on SIGTERM; a hang makes systemd wait out its stop timeout."""
+        import signal
+        import subprocess
+        import sys
+
+        sock_path = tmp_path / "stop.sock"
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "clip_forward", "serve", "--socket", str(sock_path)]
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while not sock_path.exists():
+                assert proc.poll() is None, "daemon exited before it started serving"
+                assert time.monotonic() < deadline, "daemon did not create its socket"
+                time.sleep(0.05)
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=5) == 0
+            assert not sock_path.exists(), "socket file left behind"
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
